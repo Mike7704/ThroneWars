@@ -33,7 +33,7 @@ public final class UnitDefinitions {
 	
 	public static final UnitDefinition LANNISTER_KNIGHT =
 	    new UnitDefinition(
-	        "greybeard", // "lannister-knight",
+	        "lannister-knight",
 	        UnitAnimation.IDLE,
 	        UnitAnimation.WALK,
 	        UnitAnimation.DEATH,
