@@ -1,6 +1,7 @@
 package com.thronewars.screens;
 
 import java.util.Comparator;
+import java.util.HashSet;
 
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Input;
@@ -70,7 +71,7 @@ public class GameScreen extends ScreenAdapter {
 	private int playerHealth = 1000;
 	private int playerGold = 5000;
 	private int opponentHealth = 1000;
-	private int opponentGold = 500;
+	private int opponentGold = 5000;
 	
 	public GameScreen(GdxGame game) {
 		this.game = game;
@@ -206,6 +207,11 @@ public class GameScreen extends ScreenAdapter {
 		// Camera controls
 		moveCamera(delta);
 		
+		// Spawn enemy units
+		if (Gdx.input.isKeyPressed(Input.Keys.Z)) {
+			recruitOpponentUnit(opponentUnitRoster.getUnits().first());
+		}
+		
 		// Menu controls
 		if (Gdx.input.isKeyJustPressed(Input.Keys.ESCAPE)) {
 			game.getScreenManager().showScreen(ScreenType.MAIN_MENU);
@@ -276,21 +282,23 @@ public class GameScreen extends ScreenAdapter {
 	 * Updates the orders and combat state of both player and opponent units.
 	 */
 	private void updateUnits() {
-		if (currentPlayerUnitCommand == UnitCommand.ATTACK) {
-			updateAttackFormation(playerUnits, opponentUnits, playerAttackFormation, EntityDirection.RIGHT);
-		}
-
-		if (currentOpponentUnitCommand == UnitCommand.ATTACK) {
-			updateAttackFormation(opponentUnits, playerUnits, opponentAttackFormation, EntityDirection.LEFT);
-		}
-		
 		updateUnitOrders(playerUnits, currentPlayerUnitCommand, playerRetreatFormation, playerDefenceFormation,
 				playerAttackFormation, EntityDirection.RIGHT);
 		updateUnitOrders(opponentUnits, currentOpponentUnitCommand, opponentRetreatFormation, opponentDefenceFormation,
 				opponentAttackFormation, EntityDirection.LEFT);
-		
-		updateUnitCombat(playerUnits, opponentUnits, currentPlayerUnitCommand);
-		updateUnitCombat(opponentUnits, playerUnits, currentOpponentUnitCommand);
+
+		if (currentPlayerUnitCommand == UnitCommand.ATTACK) {
+			maintainAttackFormation(playerUnits, playerAttackFormation, EntityDirection.RIGHT);
+			updateAttackFormation(playerUnits, opponentUnits, playerAttackFormation, EntityDirection.RIGHT);
+		}
+
+		if (currentOpponentUnitCommand == UnitCommand.ATTACK) {
+			maintainAttackFormation(opponentUnits, opponentAttackFormation, EntityDirection.LEFT);
+			updateAttackFormation(opponentUnits, playerUnits, opponentAttackFormation, EntityDirection.LEFT);
+		}
+
+		updateUnitCombat(playerUnits, opponentUnits, currentPlayerUnitCommand, playerAttackFormation);
+		updateUnitCombat(opponentUnits, playerUnits, currentOpponentUnitCommand, opponentAttackFormation);
 	}
 	
 	/**
@@ -354,18 +362,21 @@ public class GameScreen extends ScreenAdapter {
 		int frontColumn = formation.getColumns() - 1;
 
 		for (EntityUnit unit : units) {
-			if (unit == player || !unit.isAlive())
+			if (unit == player || !unit.isAlive()) {
 				continue;
-
+			}
+			
 			Waypoint waypoint = unit.getAssignedWaypoint();
 
-			if (waypoint == null || waypoint.getColumn() != frontColumn)
+			if (waypoint == null || waypoint.getColumn() != frontColumn) {
 				continue;
-
+			}
+			
 			EntityUnit enemy = findNearestEnemy(unit, enemies);
-			if (enemy == null)
+			if (enemy == null) {
 				continue;
-
+			}
+			
 			float distance = getDistanceSquared(unit, enemy);
 
 			if (distance < closestDistance) {
@@ -375,27 +386,30 @@ public class GameScreen extends ScreenAdapter {
 			}
 		}
 
-		if (closestEnemy == null || closestUnit == null)
+		if (closestEnemy == null || closestUnit == null) {
 			return;
-
+		}
+		
 		float attackRange = closestUnit.getAttackRange();
 		float frontX;
 
 		if (direction == EntityDirection.RIGHT) {
-		    frontX = closestEnemy.getCenterX() - attackRange - closestUnit.getWidth() / 2f;
+			frontX = closestEnemy.getCenterX() - attackRange - closestUnit.getWidth() / 2f;
 		} else {
-		    frontX = closestEnemy.getCenterX() + attackRange - closestUnit.getWidth() / 2f;
+			frontX = closestEnemy.getCenterX() + attackRange - closestUnit.getWidth() / 2f;
 		}
 
 		formation.setFrontColumnX(frontX);
 
 		// Update movement targets of units assigned to the attack formation.
 		for (EntityUnit unit : units) {
-			if (unit == player || !unit.isAlive())
+			if (unit == player || !unit.isAlive()) {
 				continue;
-			if (unit.getAssignedCommand() != UnitCommand.ATTACK)
+			}
+			if (unit.getAssignedCommand() != UnitCommand.ATTACK) {
 				continue;
-
+			}
+			
 			Waypoint waypoint = unit.getAssignedWaypoint();
 
 			if (waypoint != null) {
@@ -441,14 +455,57 @@ public class GameScreen extends ScreenAdapter {
 	        unit.setAssignedWaypoint(null);
 	    }
 	}
-	
+
 	/**
-	 * Updates the combat state of the given units based on their proximity to enemies.
+	 * Maintains the attack formation by ensuring that units in the rear columns move forward to fill vacancies in the front columns.
+	 * @param units The units in the formation.
+	 * @param formation The waypoint formation to maintain.	
+	 * @param targetDirection The direction the units should face when moving to their assigned waypoints.
+	 */
+	private void maintainAttackFormation(Array<EntityUnit> units, WaypointFormation formation, EntityDirection targetDirection) {
+		int frontColumn = formation.getColumns() - 1;
+
+		// Dead units immediately release their waypoint so the vacancy can be filled.
+		for (EntityUnit unit : units) {
+			if (unit != player && !unit.isAlive()) {
+				releaseAssignedWaypoint(unit);
+			}
+		}
+
+		for (int column = frontColumn; column > 0; column--) {
+			int rearColumn = column - 1;
+
+			for (Waypoint vacancy : formation.getWaypoints()) {
+				if (vacancy.getColumn() != column || !vacancy.isAvailable()) {
+					continue;
+				}
+
+				EntityUnit replacement = findNearestFormationUnit(units, rearColumn, vacancy);
+				if (replacement == null) {
+					continue;
+				}
+
+				releaseAssignedWaypoint(replacement);
+				vacancy.assign(replacement);
+				replacement.setAssignedWaypoint(vacancy);
+				replacement.setAssignedCommand(UnitCommand.ATTACK);
+				replacement.moveTo(vacancy.getX(), vacancy.getY(), targetDirection);
+			}
+		}
+	}
+
+	/**
+	 * Updates the combat state of units based on their assigned commands and proximity to enemies.
+	 *
 	 * @param units The units to update.
 	 * @param enemies The potential enemy units.
 	 * @param command The current command for the units.
+	 * @param formation The waypoint formation associated with the units' movement.
 	 */
-	private void updateUnitCombat(Array<EntityUnit> units, Array<EntityUnit> enemies, UnitCommand command) {
+	private void updateUnitCombat(Array<EntityUnit> units, Array<EntityUnit> enemies, UnitCommand command,
+			WaypointFormation formation) {
+		HashSet<EntityUnit> claimedTargets = new HashSet<>();
+		int frontColumn = formation.getColumns() - 1;
 
 		for (EntityUnit unit : units) {
 			if (unit == player || !unit.isAlive()) {
@@ -461,44 +518,117 @@ public class GameScreen extends ScreenAdapter {
 				unit.resumeMovement();
 				continue;
 			}
-			
+
+			Waypoint waypoint = unit.getAssignedWaypoint();
+			boolean isFrontLine = waypoint != null && waypoint.getColumn() == frontColumn;
+
+			if (!isFrontLine) {
+				unit.setEnemyTarget(null);
+				unit.resumeMovement();
+				continue;
+			}
+
 			// Defending units return to formation before attacking.
 			if (command == UnitCommand.DEFEND && !unit.hasReachedTarget()) {
-	            unit.setEnemyTarget(null);
-	            unit.resumeMovement();
-	            continue;
-	        }
+				unit.setEnemyTarget(null);
+				unit.resumeMovement();
+				continue;
+			}
 
-			EntityUnit enemy = findNearestEnemy(unit, enemies);
+			EntityUnit enemy = unit.getEnemyTarget();
+			if (enemy == null || !enemy.isAlive() || claimedTargets.contains(enemy)) {
+				enemy = findNearestEnemy(unit, enemies, claimedTargets);
+			}
 
 			if (enemy != null && isWithinAttackRange(unit, enemy)) {
-	            unit.setEnemyTarget(enemy);
-	            unit.pauseMovement();
+				claimedTargets.add(enemy);
+				unit.setEnemyTarget(enemy);
+				unit.pauseMovement();
 
-	            // Face the enemy before attacking.
-	            float dx = enemy.getCenterX() - unit.getCenterX();
-	            float dy = enemy.getCenterY() - unit.getCenterY();
+				float dx = enemy.getCenterX() - unit.getCenterX();
+				float dy = enemy.getCenterY() - unit.getCenterY();
+				if (Math.abs(dx) > Math.abs(dy)) {
+					unit.setDirection(dx > 0 ? EntityDirection.RIGHT : EntityDirection.LEFT);
+				} else {
+					unit.setDirection(dy > 0 ? EntityDirection.UP : EntityDirection.DOWN);
+				}
 
-	            if (Math.abs(dx) > Math.abs(dy)) {
-	                unit.setDirection(dx > 0 ? EntityDirection.RIGHT : EntityDirection.LEFT);
-	            } else {
-	                unit.setDirection(dy > 0 ? EntityDirection.UP : EntityDirection.DOWN);
-	            }
-
-	            unit.attack(enemy);
-	        }
-			else {
-	            unit.setEnemyTarget(null);
-	            unit.resumeMovement();
-	        }
+				unit.attack(enemy);
+			} else {
+				unit.setEnemyTarget(null);
+				unit.resumeMovement();
+			}
 		}
+	}
+
+	/**
+	 * Finds the nearest unit in the specified column of the formation to the given vacancy.
+	 *
+	 * @param units The units to search through.
+	 * @param column The column of the formation to consider.
+	 * @param vacancy The vacancy waypoint to find the nearest unit to.
+	 * @return The nearest unit in the specified column, or null if none are found.
+	 */
+	private EntityUnit findNearestFormationUnit(Array<EntityUnit> units, int column, Waypoint vacancy) {
+		EntityUnit nearest = null;
+		float nearestDistance = Float.MAX_VALUE;
+
+		for (EntityUnit unit : units) {
+			if (unit == player || !unit.isAlive() || unit.getAssignedCommand() != UnitCommand.ATTACK) {
+				continue;
+			}
+
+			Waypoint waypoint = unit.getAssignedWaypoint();
+			if (waypoint == null || waypoint.getColumn() != column) {
+				continue;
+			}
+
+			float dx = vacancy.getX() - unit.getX();
+			float dy = vacancy.getY() - unit.getY();
+			float distance = dx * dx + dy * dy;
+
+			if (distance < nearestDistance) {
+				nearestDistance = distance;
+				nearest = unit;
+			}
+		}
+
+		return nearest;
+	}
+
+	/**
+	 * Finds the nearest enemy unit to the given unit, excluding any claimed targets.
+	 *
+	 * @param unit The unit for which to find the nearest enemy.
+	 * @param enemies The list of potential enemy units.
+	 * @param claimedTargets A set of enemy units that are already claimed by other units.
+	 * @return The nearest unclaimed enemy unit, or null if none are available.
+	 */
+	private EntityUnit findNearestEnemy(EntityUnit unit, Array<EntityUnit> enemies, HashSet<EntityUnit> claimedTargets) {
+		EntityUnit nearestEnemy = null;
+		float nearestDistance = Float.MAX_VALUE;
+
+		for (EntityUnit enemy : enemies) {
+			if (!enemy.isAlive() || claimedTargets.contains(enemy)) {
+				continue;
+			}
+
+			float distance = getDistanceSquared(unit, enemy);
+			if (distance < nearestDistance) {
+				nearestDistance = distance;
+				nearestEnemy = enemy;
+			}
+		}
+
+		return nearestEnemy;
 	}
 	
 	/**
-	 * Finds the nearest enemy unit to the given unit from the list of enemies.
+	 * Finds the nearest enemy unit to the given unit, regardless of claimed targets.
+	 *
 	 * @param unit The unit for which to find the nearest enemy.
 	 * @param enemies The list of potential enemy units.
-	 * @return The nearest enemy unit, or null if no enemies are found.
+	 * @return The nearest enemy unit, or null if none are available.
 	 */
 	private EntityUnit findNearestEnemy(EntityUnit unit, Array<EntityUnit> enemies) {
 		EntityUnit nearestEnemy = null;
@@ -510,7 +640,6 @@ public class GameScreen extends ScreenAdapter {
 			}
 
 			float distance = getDistanceSquared(unit, enemy);
-
 			if (distance < nearestDistance) {
 				nearestDistance = distance;
 				nearestEnemy = enemy;
