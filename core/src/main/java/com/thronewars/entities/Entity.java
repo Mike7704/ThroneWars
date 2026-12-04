@@ -30,7 +30,6 @@ public abstract class Entity {
 	
     private float targetX;
     private float targetY;
-    private EntityDirection targetDirection;
     private boolean movingToTarget = false;
     private boolean movementPaused = false;
     
@@ -130,37 +129,41 @@ public abstract class Entity {
 		}
 	}
 	
-	public void moveTo(float targetX, float targetY, EntityDirection targetDirection) {
-	    this.targetX = targetX;
-	    this.targetY = targetY;
-	    this.targetDirection = targetDirection;
-	    movementPaused = false;
-	    
-	    // Calculate the distance to the target position
-	    float dx = targetX - x;
-	    float dy = targetY - y;
+	public void moveTo(float targetX, float targetY) {
+		this.targetX = targetX;
+		this.targetY = targetY;
 
-	    // If the distance is less than 1 unit, stop moving and set the entity to idle
-	    if (dx * dx + dy * dy < 1f) {
-	        movingToTarget = false;
-	        setDirection(targetDirection);
-	        setIdle();
-	        return;
-	    }
+		movementPaused = false;
 
-	    movingToTarget = true;
-	    setState(EntityState.WALKING);
-	}
-	
-	private void moveTowardsTarget(float delta, float worldWidth, float worldMinY, float worldMaxY) {
 		float dx = targetX - x;
 		float dy = targetY - y;
 
-		// Calculate the distance to the target position
+		if (dx * dx + dy * dy < 1f) {
+			movingToTarget = false;
+			setIdle();
+			return;
+		}
+
+		movingToTarget = true;
+		setState(EntityState.WALKING);
+	}
+	
+	private void moveTowardsTarget(float delta, float worldWidth, float worldMinY, float worldMaxY) {
+
+		float dx = targetX - x;
+		float dy = targetY - y;
+
 		float distance = (float) Math.sqrt(dx * dx + dy * dy);
 		float movement = speed * delta;
 
-		// If the distance to the target is less than or equal to the movement distance, snap to the target position
+		// Face the direction of movement.
+		if (Math.abs(dx) > Math.abs(dy)) {
+			direction = dx > 0 ? EntityDirection.RIGHT : EntityDirection.LEFT;
+		} else if (dy != 0f) {
+			direction = dy > 0 ? EntityDirection.UP : EntityDirection.DOWN;
+		}
+
+		// Snap to the destination when close enough.
 		if (distance <= movement || distance == 0f) {
 			x = targetX;
 			y = targetY;
@@ -168,7 +171,6 @@ public abstract class Entity {
 			keepInsideWorldHeight(worldMinY, worldMaxY);
 
 			movingToTarget = false;
-			setDirection(targetDirection);
 			setIdle();
 			return;
 		}
@@ -178,13 +180,6 @@ public abstract class Entity {
 
 		x += directionX * movement;
 		y += directionY * movement;
-		
-		// Face whichever direction has the greater movement component.
-		if (Math.abs(dx) > Math.abs(dy)) {
-		    direction = dx > 0 ? EntityDirection.RIGHT : EntityDirection.LEFT;
-		} else {
-		    direction = dy > 0 ? EntityDirection.UP : EntityDirection.DOWN;
-		}
 
 		keepInsideWorldHeight(worldMinY, worldMaxY);
 	}
@@ -248,6 +243,14 @@ public abstract class Entity {
 	    keepInsideWorld(worldWidth, worldMinY, worldMaxY);
 	}
 		
+	public void cancelMovement() {
+		movingToTarget = false;
+
+		if (state == EntityState.WALKING) {
+			setIdle();
+		}
+	}
+	
 	public void pauseMovement() {
 		movementPaused = true;
 		setIdle();
@@ -391,6 +394,11 @@ public abstract class Entity {
 
 	public void setEnemyTarget(EntityUnit enemyTarget) {
 	    this.enemyTarget = enemyTarget;
+	}
+	
+	public void setPosition(float x, float y) {
+		this.x = x;
+		this.y = y;
 	}
 	
 	public float getX() {

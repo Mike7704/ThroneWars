@@ -1,7 +1,6 @@
 package com.thronewars.screens;
 
 import java.util.Comparator;
-import java.util.HashSet;
 
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Input;
@@ -10,7 +9,11 @@ import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.OrthographicCamera;
 import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
+import com.badlogic.gdx.graphics.glutils.ShapeRenderer;
+import com.badlogic.gdx.graphics.glutils.ShapeRenderer.ShapeType;
 import com.badlogic.gdx.utils.Array;
+import com.badlogic.gdx.utils.ObjectMap;
+import com.badlogic.gdx.utils.ObjectSet;
 import com.badlogic.gdx.utils.ScreenUtils;
 import com.badlogic.gdx.utils.viewport.FitViewport;
 import com.thronewars.GdxGame;
@@ -25,9 +28,12 @@ import com.thronewars.managers.ScreenManager;
 import com.thronewars.managers.ScreenType;
 import com.thronewars.ui.GameHUD;
 import com.thronewars.utils.RandomUtils;
+import com.thronewars.world.BattlefieldCell;
+import com.thronewars.world.BattlefieldGrid;
+import com.thronewars.world.BattlefieldLocation;
+import com.thronewars.world.BattlefieldLocationType;
+import com.thronewars.world.BattlefieldSide;
 import com.thronewars.world.GameWorld;
-import com.thronewars.world.Waypoint;
-import com.thronewars.world.WaypointFormation;
 
 /**
  * Screen to display the main game view.
@@ -58,14 +64,17 @@ public class GameScreen extends ScreenAdapter {
 	private Entity player;
 	
 	private UnitCommand currentPlayerUnitCommand = UnitCommand.DEFEND;
-	private UnitCommand currentOpponentUnitCommand = UnitCommand.ATTACK;
+	private UnitCommand currentOpponentUnitCommand = UnitCommand.DEFEND;
 	
-	private WaypointFormation playerRetreatFormation;
-	private WaypointFormation playerDefenceFormation;
-	private WaypointFormation playerAttackFormation;
-	private WaypointFormation opponentRetreatFormation;
-	private WaypointFormation opponentDefenceFormation;
-	private WaypointFormation opponentAttackFormation;
+	private final ShapeRenderer shapeRenderer = new ShapeRenderer();
+	private boolean showGrid = false;
+	private BattlefieldGrid battlefieldGrid;
+	private BattlefieldLocation playerSpawnLocation;
+	private BattlefieldLocation playerRetreatLocation;
+	private BattlefieldLocation playerDefenceLocation;
+	private BattlefieldLocation opponentSpawnLocation;
+	private BattlefieldLocation opponentRetreatLocation;
+	private BattlefieldLocation opponentDefenceLocation;
 	
 	private static final int MAX_UNIT_COUNT = 25;
 	private int playerHealth = 1000;
@@ -84,7 +93,7 @@ public class GameScreen extends ScreenAdapter {
 		
 		world = new GameWorld(game);
 
-		generateWaypoints();
+		generateBattlefieldGrid();
 		
 		entityFactory = new EntityFactory(game);
 		
@@ -99,43 +108,13 @@ public class GameScreen extends ScreenAdapter {
 	}
 	
 	/**
-	 * Generates the waypoint formations for both the player and opponent.
-	 */
-	private void generateWaypoints() {
-		int rows = 5;
-		int columns = 5;
-		float startingRetreatX = -600f;
-		float startingDefenceX = 530f;
-		float startingAttackX = 1000f;
-		float horzSpacing = 90f;
-		float vertSpacing = 55f;
-
-		playerRetreatFormation = new WaypointFormation(rows, columns, startingRetreatX, WORLD_MIN_Y,
-				horzSpacing, vertSpacing);
-		
-		playerDefenceFormation = new WaypointFormation(rows, columns, startingDefenceX, WORLD_MIN_Y,
-				horzSpacing, vertSpacing);
-
-		playerAttackFormation = new WaypointFormation(rows, columns, WORLD_WIDTH - startingAttackX, WORLD_MIN_Y,
-				horzSpacing, vertSpacing);
-		
-		opponentRetreatFormation = new WaypointFormation(rows, columns, WORLD_WIDTH + Math.abs(startingRetreatX), WORLD_MIN_Y,
-				-horzSpacing, vertSpacing);
-		
-		opponentDefenceFormation = new WaypointFormation(rows, columns, WORLD_WIDTH - startingDefenceX, WORLD_MIN_Y,
-				-horzSpacing, vertSpacing);
-		
-		opponentAttackFormation = new WaypointFormation(rows, columns, startingAttackX, WORLD_MIN_Y,
-				-horzSpacing, vertSpacing);
-    }
-	
-	/**
 	 * Adds entities 
 	 */
 	private void createEntities() {
-		player = entityFactory.createJonSnow(100f, 300f);
-		entities.add(player);
-		playerUnits.add((EntityUnit) player);
+		// Player controlled unit test
+		//player = entityFactory.createJonSnow(100f, 300f);
+		//entities.add(player);
+		//playerUnits.add((EntityUnit) player);
 		
 		// Opponent Units
 		EntityUnit lannisterKnight = opponentUnitRoster.getUnits().first();
@@ -157,6 +136,10 @@ public class GameScreen extends ScreenAdapter {
 			return;
 		}
 		
+		if (playerSpawnLocation.getAvailableCell() == null) {
+		    return;
+		}
+		
 		int cost = unit.getCost();
 	    if (playerGold < cost) {
 	        return;
@@ -166,6 +149,7 @@ public class GameScreen extends ScreenAdapter {
 	    EntityUnit newUnit = entityFactory.createUnit(unit, -100f, RandomUtils.randomFloat(WORLD_MIN_Y, WORLD_MAX_Y));
 	    entities.add(newUnit);
 		playerUnits.add(newUnit);
+		assignInitialCell(newUnit, playerSpawnLocation.getCells());
 		
 	    playerGold -= cost;
 	}
@@ -180,6 +164,10 @@ public class GameScreen extends ScreenAdapter {
 			return;
 		}
 		
+		if (opponentSpawnLocation.getAvailableCell() == null) {
+		    return;
+		}
+		
 		int cost = unit.getCost();
 	    if (opponentGold < cost) {
 	        return;
@@ -189,6 +177,7 @@ public class GameScreen extends ScreenAdapter {
 	    EntityUnit newUnit = entityFactory.createUnit(unit, WORLD_WIDTH + 100f, RandomUtils.randomFloat(WORLD_MIN_Y, WORLD_MAX_Y));
 	    entities.add(newUnit);
 	    opponentUnits.add(newUnit);
+	    assignInitialCell(newUnit, opponentSpawnLocation.getCells());
 		
 	    opponentGold -= cost;
 	}
@@ -212,6 +201,22 @@ public class GameScreen extends ScreenAdapter {
 			recruitOpponentUnit(opponentUnitRoster.getUnits().first());
 		}
 		
+		// Debug unit commands
+		if (Gdx.input.isKeyPressed(Input.Keys.I)) {
+			setOpponentUnitCommand(UnitCommand.RETREAT);
+		}
+		if (Gdx.input.isKeyPressed(Input.Keys.O)) {
+			setOpponentUnitCommand(UnitCommand.DEFEND);
+		}
+		if (Gdx.input.isKeyPressed(Input.Keys.P)) {
+			setOpponentUnitCommand(UnitCommand.ATTACK);
+		}
+		
+		// Debug battlefield grid
+		if (Gdx.input.isKeyJustPressed(Input.Keys.F5)) {
+		    showGrid = !showGrid;
+		}
+		
 		// Menu controls
 		if (Gdx.input.isKeyJustPressed(Input.Keys.ESCAPE)) {
 			game.getScreenManager().showScreen(ScreenType.MAIN_MENU);
@@ -222,6 +227,10 @@ public class GameScreen extends ScreenAdapter {
 	 * Control the selected character unit
 	 */
 	private void controlCharacterUnit() {
+		if (player == null || !player.isAlive()) {
+			return;
+		}
+		
 		if (Gdx.input.isKeyJustPressed(Input.Keys.SPACE)) {
 			player.attack(null);
 		}
@@ -267,412 +276,406 @@ public class GameScreen extends ScreenAdapter {
 	}
 
 	private void update(float delta) {
-		updateUnits();
+		updateEntities(delta);
 
-	    for (Entity entity : entities) {
-	        entity.update(delta, WORLD_WIDTH, WORLD_MIN_Y, WORLD_MAX_Y);
-	    }
-
-	    removeExpiredEntities();
-	    
 	    gameHUD.updateValues();
 	}
-
-	/**
-	 * Updates the orders and combat state of both player and opponent units.
-	 */
-	private void updateUnits() {
-		updateUnitOrders(playerUnits, currentPlayerUnitCommand, playerRetreatFormation, playerDefenceFormation,
-				playerAttackFormation, EntityDirection.RIGHT);
-		updateUnitOrders(opponentUnits, currentOpponentUnitCommand, opponentRetreatFormation, opponentDefenceFormation,
-				opponentAttackFormation, EntityDirection.LEFT);
-
-		if (currentPlayerUnitCommand == UnitCommand.ATTACK) {
-			maintainAttackFormation(playerUnits, playerAttackFormation, EntityDirection.RIGHT);
-			updateAttackFormation(playerUnits, opponentUnits, playerAttackFormation, EntityDirection.RIGHT);
-		}
-
-		if (currentOpponentUnitCommand == UnitCommand.ATTACK) {
-			maintainAttackFormation(opponentUnits, opponentAttackFormation, EntityDirection.LEFT);
-			updateAttackFormation(opponentUnits, playerUnits, opponentAttackFormation, EntityDirection.LEFT);
-		}
-
-		updateUnitCombat(playerUnits, opponentUnits, currentPlayerUnitCommand, playerAttackFormation);
-		updateUnitCombat(opponentUnits, playerUnits, currentOpponentUnitCommand, opponentAttackFormation);
-	}
 	
 	/**
-	 * Updates unit movement orders when their assigned command changes.
-	 *
-	 * @param units The units receiving orders.
-	 * @param command The current command.
-	 * @param retreatFormation The retreat formation.
-	 * @param defenceFormation The defensive formation.
-	 * @param attackFormation The attack formation.
-	 * @param direction The direction units should face when reaching their waypoints.
+	 * Updates all entities in the game world.
 	 */
-	private void updateUnitOrders(Array<EntityUnit> units, UnitCommand command, WaypointFormation retreatFormation,
-			WaypointFormation defenceFormation, WaypointFormation attackFormation, EntityDirection direction) {
-
-		for (EntityUnit unit : units) {
-			// Unit is controlled by the player.
-			if (unit == player) {
-				continue;
-			}
-
-			// Release the waypoint of dead units.
-			if (!unit.isAlive()) {
-				releaseAssignedWaypoint(unit);
-				continue;
-			}
-
-			// Only issue new orders when the command changes.
-			if (unit.getAssignedCommand() == command) {
-				continue;
-			}
-
-			WaypointFormation formation;
-
-			switch (command) {
-				case RETREAT: formation = retreatFormation; break;
-				case DEFEND: formation = defenceFormation; break;
-				case ATTACK: formation = attackFormation; break;
-				default: continue;
-			}
-
-			assignWaypoint(unit, formation, direction, command);
-		}
-	}
-	
-	/**
-	 * Updates the attack formation for the given units based on the nearest enemy.
-	 *
-	 * @param units The units to update.
-	 * @param enemies The potential enemy units.
-	 * @param formation The waypoint formation to use for the attack.
-	 * @param direction The direction units should face when moving to the waypoints.
-	 */
-	private void updateAttackFormation(Array<EntityUnit> units, Array<EntityUnit> enemies, WaypointFormation formation,
-			EntityDirection direction) {
-
-		EntityUnit closestEnemy = null;
-		EntityUnit closestUnit = null;
-		float closestDistance = Float.MAX_VALUE;
-
-		int frontColumn = formation.getColumns() - 1;
-
-		for (EntityUnit unit : units) {
-			if (unit == player || !unit.isAlive()) {
-				continue;
-			}
-			
-			Waypoint waypoint = unit.getAssignedWaypoint();
-
-			if (waypoint == null || waypoint.getColumn() != frontColumn) {
-				continue;
-			}
-			
-			EntityUnit enemy = findNearestEnemy(unit, enemies);
-			if (enemy == null) {
-				continue;
-			}
-			
-			float distance = getDistanceSquared(unit, enemy);
-
-			if (distance < closestDistance) {
-				closestDistance = distance;
-				closestEnemy = enemy;
-				closestUnit = unit;
-			}
+	private void updateEntities(float delta) {
+		
+		for (EntityUnit unit : playerUnits) {
+			applyUnitCommand(unit, currentPlayerUnitCommand, playerRetreatLocation, playerDefenceLocation, opponentDefenceLocation);
 		}
 
-		if (closestEnemy == null || closestUnit == null) {
-			return;
+		for (EntityUnit unit : opponentUnits) {
+			applyUnitCommand(unit, currentOpponentUnitCommand, opponentRetreatLocation, opponentDefenceLocation, playerDefenceLocation);
 		}
 		
-		float attackRange = closestUnit.getAttackRange();
-		float frontX;
+		for (Entity entity : entities) {
+			entity.update(delta, WORLD_WIDTH, WORLD_MIN_Y, WORLD_MAX_Y);
 
-		if (direction == EntityDirection.RIGHT) {
-			frontX = closestEnemy.getCenterX() - attackRange - closestUnit.getWidth() / 2f;
-		} else {
-			frontX = closestEnemy.getCenterX() + attackRange - closestUnit.getWidth() / 2f;
+			if (entity instanceof EntityUnit) {
+				updateGridMovement((EntityUnit) entity);
+			}
+		}
+		
+		removeExpiredEntities();
+	}
+	
+	private void applyUnitCommand(EntityUnit unit, UnitCommand command, BattlefieldLocation ownRetreat,
+			BattlefieldLocation ownDefence, BattlefieldLocation enemyDefence) {
+
+		if (unit == null || !unit.isAlive()) {
+			return;
 		}
 
-		formation.setFrontColumnX(frontX);
+		if (unit.getAssignedCommand() == command) {
+			return;
+		}
 
-		// Update movement targets of units assigned to the attack formation.
-		for (EntityUnit unit : units) {
-			if (unit == player || !unit.isAlive()) {
-				continue;
-			}
-			if (unit.getAssignedCommand() != UnitCommand.ATTACK) {
-				continue;
-			}
-			
-			Waypoint waypoint = unit.getAssignedWaypoint();
+		BattlefieldLocation destination;
 
-			if (waypoint != null) {
-				unit.updateMoveTarget(waypoint.getX(), waypoint.getY());
-			}
+		switch (command) {
+			case RETREAT:	destination = ownRetreat; break;
+			case DEFEND: 	destination = ownDefence; break;
+			case ATTACK: 	destination = enemyDefence; break;
+			default: 		return;
+		}
+
+		if (moveUnitToLocation(unit, destination)) {
+			unit.setAssignedCommand(command);
 		}
 	}
 	
 	/**
-	 * Assigns a waypoint to the given unit based on the specified formation.
-	 * @param unit The unit to assign a waypoint to.
-	 * @param formation The waypoint formation to use for assignment.
-	 * @param targetDirection The direction the unit should face when moving to the waypoint.
-	 * @param unitCommand The command associated with the unit's movement.
-	 * @return true if a waypoint was successfully assigned; false if no available waypoints were found.
+	 * Moves a unit to the specified battlefield location, finding the best available cell.
+	 * Returns true if the unit was successfully assigned a destination cell.
 	 */
-	private boolean assignWaypoint(EntityUnit unit, WaypointFormation formation, EntityDirection targetDirection, UnitCommand unitCommand) {
-		Waypoint waypoint = formation.getAvailableWaypoint();
-
-		if (waypoint == null) {
+	private boolean moveUnitToLocation(EntityUnit unit, BattlefieldLocation location) {
+		if (unit == null || location == null || unit.getCurrentCell() == null) {
 			return false;
 		}
 
-		releaseAssignedWaypoint(unit);
-		
-		waypoint.assign(unit);
-		unit.setAssignedWaypoint(waypoint);
-		unit.setAssignedCommand(unitCommand);
-		unit.moveTo(waypoint.getX(), waypoint.getY(), targetDirection);
+		boolean playerSide = location.getSide() == BattlefieldSide.PLAYER;
+
+		int frontColumn = playerSide ? Integer.MIN_VALUE : Integer.MAX_VALUE;
+
+		// Find the front most column that has an available, reachable cell.
+		BattlefieldCell bestCell = null;
+		int bestPathLength = Integer.MAX_VALUE;
+
+		for (BattlefieldCell cell : location.getCells()) {
+			if (!isCellAvailableForUnit(cell, unit)) {
+				continue;
+			}
+			
+			int column = cell.getColumn();
+
+			boolean isFurtherForward = playerSide ? column > frontColumn : column < frontColumn;
+
+			if (isFurtherForward) {
+				frontColumn = column;
+				bestCell = null;
+				bestPathLength = Integer.MAX_VALUE;
+			}
+
+			if (column != frontColumn) {
+				continue;
+			}
+
+			Array<BattlefieldCell> path = findPath(unit, unit.getCurrentCell(), cell);
+
+			if (path == null) {
+				continue;
+			}
+
+			if (path.size < bestPathLength) {
+				bestPathLength = path.size;
+				bestCell = cell;
+			}
+		}
+
+		return bestCell != null && moveUnitToCell(unit, bestCell);
+	}
+	
+	/**
+	 * Generates the battlefield grid and defines the player and opponent areas.
+	 */
+	private void generateBattlefieldGrid() {
+		int columns = 68;
+		int rows = 5;
+		float startX = -180f;
+		float startY = WORLD_MIN_Y;
+
+		battlefieldGrid = new BattlefieldGrid(columns, rows, startX, startY);
+
+		playerSpawnLocation = createLocation("Player Spawn", BattlefieldLocationType.SPAWN, BattlefieldSide.PLAYER, 0, 1);
+		playerRetreatLocation = createLocation("Player Retreat", BattlefieldLocationType.RETREAT, BattlefieldSide.PLAYER, 2, 6);
+		playerDefenceLocation = createLocation("Player Defence", BattlefieldLocationType.DEFENCE, BattlefieldSide.PLAYER, 7, 11);
+
+		opponentSpawnLocation = createLocation("Opponent Spawn", BattlefieldLocationType.SPAWN, BattlefieldSide.OPPONENT, 66, 67);
+		opponentRetreatLocation = createLocation("Opponent Retreat", BattlefieldLocationType.RETREAT, BattlefieldSide.OPPONENT, 61, 65);
+		opponentDefenceLocation = createLocation("Opponent Defence", BattlefieldLocationType.DEFENCE, BattlefieldSide.OPPONENT, 56, 60);
+	}
+	
+	/**
+	 * Creates a battlefield location and assigns the specified columns of cells to it.
+	 */
+	private BattlefieldLocation createLocation(String name, BattlefieldLocationType type, BattlefieldSide side, int firstColumn, int lastColumn) {
+		BattlefieldLocation location = new BattlefieldLocation(name, type, side);
+
+		for (int column = firstColumn; column <= lastColumn; column++) {
+			for (int row = 0; row < battlefieldGrid.getRows(); row++) {
+				BattlefieldCell cell = battlefieldGrid.getCell(column, row);
+				location.addCell(cell);
+			}
+		}
+
+		battlefieldGrid.addLocation(location);
+
+		return location;
+	}
+	
+	/**
+	 * Finds a path from the start cell to the goal cell for the given unit using a breadth-first search algorithm.
+	 * Returns an array of cells representing the path, or null if no path is found.
+	 */
+	private Array<BattlefieldCell> findPath(EntityUnit unit, BattlefieldCell start, BattlefieldCell goal) {
+
+		if (start == null || goal == null) {
+			return null;
+		}
+
+		if (start == goal) {
+			return new Array<>();
+		}
+
+		// The final destination must still be available.
+		if (!isCellAvailableForUnit(goal, unit)) {
+			return null;
+		}
+
+		Array<BattlefieldCell> queue = new Array<>();
+		ObjectSet<BattlefieldCell> visited = new ObjectSet<>();
+		ObjectMap<BattlefieldCell, BattlefieldCell> previous = new ObjectMap<>();
+
+		queue.add(start);
+		visited.add(start);
+
+		while (queue.size > 0) {
+			BattlefieldCell current = queue.removeIndex(0);
+
+			if (current == goal) {
+				break;
+			}
+
+			for (BattlefieldCell neighbour : battlefieldGrid.getNeighbours(current)) {
+				if (visited.contains(neighbour)) {
+					continue;
+				}
+
+				// Occupied and reserved cells are valid waypoints.
+				visited.add(neighbour);
+				previous.put(neighbour, current);
+				queue.add(neighbour);
+			}
+		}
+
+		if (!visited.contains(goal)) {
+			return null;
+		}
+
+		Array<BattlefieldCell> path = new Array<>();
+
+		BattlefieldCell current = goal;
+
+		while (current != start) {
+			path.add(current);
+			current = previous.get(current);
+		}
+
+		path.reverse();
+
+		return path;
+	}
+	
+	/**
+	 * Checks if a cell is available for a unit to move into, considering both occupancy and reservation.
+	 */
+	private boolean isCellAvailableForUnit(BattlefieldCell cell, EntityUnit unit) {
+		boolean occupantAvailable = cell.getOccupant() == null || cell.getOccupant() == unit;
+
+		boolean reservationAvailable = cell.getReservation() == null || cell.getReservation() == unit;
+
+		return occupantAvailable && reservationAvailable;
+	}
+	
+	/**
+	 * Moves a unit along its assigned movement path to the next cell.
+	 */
+	private boolean moveUnitToCell(EntityUnit unit, BattlefieldCell destination) {
+		if (unit == null || destination == null || !unit.isAlive()) {
+			return false;
+		}
+
+		BattlefieldCell currentCell = unit.getCurrentCell();
+
+		if (currentCell == null) {
+			return false;
+		}
+
+		// The unit is already at its requested destination.
+		if (currentCell == destination) {
+			unit.clearDestinationCell();
+			unit.clearMovementPath();
+			unit.clearGoalCell();
+			unit.cancelMovement();
+			unit.setPosition(currentCell.getX(), currentCell.getY());
+			faceEnemy(unit);
+			return true;
+		}
+
+		// Reserve the final destination.
+		if (!unit.setGoalCell(destination)) {
+			return false;
+		}
+
+		Array<BattlefieldCell> path = findPath(unit, currentCell, destination);
+
+		if (path == null || path.size == 0) {
+			unit.clearGoalCell();
+			return false;
+		}
+
+		unit.clearDestinationCell();
+		unit.clearMovementPath();
+		unit.cancelMovement();
+
+		// Start from the last completed grid waypoint.
+		unit.setPosition(currentCell.getX(), currentCell.getY());
+
+		unit.setMovementPath(path);
+
+		if (!moveUnitToNextCell(unit)) {
+			unit.clearGoalCell();
+			unit.clearMovementPath();
+			return false;
+		}
 
 		return true;
 	}
 	
 	/**
-	 * Releases the assigned waypoint for the given unit.
-	 * @param unit The unit whose assigned waypoint should be released.
+	 * Moves a unit to the next cell in its movement path.
 	 */
-	private void releaseAssignedWaypoint(EntityUnit unit) {
-	    Waypoint waypoint = unit.getAssignedWaypoint();
+	private boolean moveUnitToNextCell(EntityUnit unit) {
+		BattlefieldCell nextCell = unit.getNextPathCell();
 
-	    if (waypoint != null) {
-	        waypoint.release();
-	        unit.setAssignedWaypoint(null);
-	    }
-	}
-
-	/**
-	 * Maintains the attack formation by ensuring that units in the rear columns move forward to fill vacancies in the front columns.
-	 * @param units The units in the formation.
-	 * @param formation The waypoint formation to maintain.	
-	 * @param targetDirection The direction the units should face when moving to their assigned waypoints.
-	 */
-	private void maintainAttackFormation(Array<EntityUnit> units, WaypointFormation formation, EntityDirection targetDirection) {
-		int frontColumn = formation.getColumns() - 1;
-
-		// Dead units immediately release their waypoint so the vacancy can be filled.
-		for (EntityUnit unit : units) {
-			if (unit != player && !unit.isAlive()) {
-				releaseAssignedWaypoint(unit);
-			}
+		if (nextCell == null) {
+			return true;
 		}
 
-		for (int column = frontColumn; column > 0; column--) {
-			int rearColumn = column - 1;
+		if (unit.moveToCell(nextCell)) {
+			return true;
+		}
 
-			for (Waypoint vacancy : formation.getWaypoints()) {
-				if (vacancy.getColumn() != column || !vacancy.isAvailable()) {
-					continue;
-				}
+		// The next cell may have been reserved by another unit.
+		// Try finding another route to the original goal.
+		BattlefieldCell goal = unit.getGoalCell();
 
-				EntityUnit replacement = findNearestFormationUnit(units, rearColumn, vacancy);
-				if (replacement == null) {
-					continue;
-				}
+		if (goal == null) {
+			unit.clearMovementPath();
+			unit.cancelMovement();
+			return false;
+		}
 
-				releaseAssignedWaypoint(replacement);
-				vacancy.assign(replacement);
-				replacement.setAssignedWaypoint(vacancy);
-				replacement.setAssignedCommand(UnitCommand.ATTACK);
-				replacement.moveTo(vacancy.getX(), vacancy.getY(), targetDirection);
-			}
+		Array<BattlefieldCell> newPath = findPath(unit, unit.getCurrentCell(), goal);
+
+		if (newPath == null || newPath.size == 0) {
+			unit.clearMovementPath();
+			unit.cancelMovement();
+			return false;
+		}
+
+		unit.setMovementPath(newPath);
+
+		return unit.moveToCell(unit.getNextPathCell());
+	}
+	
+	/**
+	 * Makes a unit face towards the enemy side of the battlefield.
+	 */
+	private void faceEnemy(EntityUnit unit) {
+		if (unit == null) {
+			return;
+		}
+
+		if (playerUnits.contains(unit, true)) {
+			unit.setDirection(EntityDirection.RIGHT);
+		} else if (opponentUnits.contains(unit, true)) {
+			unit.setDirection(EntityDirection.LEFT);
 		}
 	}
-
+	
 	/**
-	 * Updates the combat state of units based on their assigned commands and proximity to enemies.
-	 *
-	 * @param units The units to update.
-	 * @param enemies The potential enemy units.
-	 * @param command The current command for the units.
-	 * @param formation The waypoint formation associated with the units' movement.
+	 * Assigns the nearest available battlefield cell to a unit as its initial position.
 	 */
-	private void updateUnitCombat(Array<EntityUnit> units, Array<EntityUnit> enemies, UnitCommand command,
-			WaypointFormation formation) {
-		HashSet<EntityUnit> claimedTargets = new HashSet<>();
-		int frontColumn = formation.getColumns() - 1;
-
-		for (EntityUnit unit : units) {
-			if (unit == player || !unit.isAlive()) {
-				continue;
-			}
-
-			// Retreating units avoid attacking.
-			if (command == UnitCommand.RETREAT) {
-				unit.setEnemyTarget(null);
-				unit.resumeMovement();
-				continue;
-			}
-
-			Waypoint waypoint = unit.getAssignedWaypoint();
-			boolean isFrontLine = waypoint != null && waypoint.getColumn() == frontColumn;
-
-			if (!isFrontLine) {
-				unit.setEnemyTarget(null);
-				unit.resumeMovement();
-				continue;
-			}
-
-			// Defending units return to formation before attacking.
-			if (command == UnitCommand.DEFEND && !unit.hasReachedTarget()) {
-				unit.setEnemyTarget(null);
-				unit.resumeMovement();
-				continue;
-			}
-
-			EntityUnit enemy = unit.getEnemyTarget();
-			if (enemy == null || !enemy.isAlive() || claimedTargets.contains(enemy)) {
-				enemy = findNearestEnemy(unit, enemies, claimedTargets);
-			}
-
-			if (enemy != null && isWithinAttackRange(unit, enemy)) {
-				claimedTargets.add(enemy);
-				unit.setEnemyTarget(enemy);
-				unit.pauseMovement();
-
-				float dx = enemy.getCenterX() - unit.getCenterX();
-				float dy = enemy.getCenterY() - unit.getCenterY();
-				if (Math.abs(dx) > Math.abs(dy)) {
-					unit.setDirection(dx > 0 ? EntityDirection.RIGHT : EntityDirection.LEFT);
-				} else {
-					unit.setDirection(dy > 0 ? EntityDirection.UP : EntityDirection.DOWN);
-				}
-
-				unit.attack(enemy);
-			} else {
-				unit.setEnemyTarget(null);
-				unit.resumeMovement();
-			}
-		}
-	}
-
-	/**
-	 * Finds the nearest unit in the specified column of the formation to the given vacancy.
-	 *
-	 * @param units The units to search through.
-	 * @param column The column of the formation to consider.
-	 * @param vacancy The vacancy waypoint to find the nearest unit to.
-	 * @return The nearest unit in the specified column, or null if none are found.
-	 */
-	private EntityUnit findNearestFormationUnit(Array<EntityUnit> units, int column, Waypoint vacancy) {
-		EntityUnit nearest = null;
+	private void assignInitialCell(EntityUnit unit, Array<BattlefieldCell> availableCells) {
+		BattlefieldCell nearestCell = null;
 		float nearestDistance = Float.MAX_VALUE;
 
-		for (EntityUnit unit : units) {
-			if (unit == player || !unit.isAlive() || unit.getAssignedCommand() != UnitCommand.ATTACK) {
+		for (BattlefieldCell cell : availableCells) {
+			if (!cell.isAvailable()) {
 				continue;
 			}
 
-			Waypoint waypoint = unit.getAssignedWaypoint();
-			if (waypoint == null || waypoint.getColumn() != column) {
-				continue;
-			}
-
-			float dx = vacancy.getX() - unit.getX();
-			float dy = vacancy.getY() - unit.getY();
+			float dx = cell.getX() - unit.getX();
+			float dy = cell.getY() - unit.getY();
 			float distance = dx * dx + dy * dy;
 
 			if (distance < nearestDistance) {
 				nearestDistance = distance;
-				nearest = unit;
+				nearestCell = cell;
 			}
 		}
 
-		return nearest;
-	}
-
-	/**
-	 * Finds the nearest enemy unit to the given unit, excluding any claimed targets.
-	 *
-	 * @param unit The unit for which to find the nearest enemy.
-	 * @param enemies The list of potential enemy units.
-	 * @param claimedTargets A set of enemy units that are already claimed by other units.
-	 * @return The nearest unclaimed enemy unit, or null if none are available.
-	 */
-	private EntityUnit findNearestEnemy(EntityUnit unit, Array<EntityUnit> enemies, HashSet<EntityUnit> claimedTargets) {
-		EntityUnit nearestEnemy = null;
-		float nearestDistance = Float.MAX_VALUE;
-
-		for (EntityUnit enemy : enemies) {
-			if (!enemy.isAlive() || claimedTargets.contains(enemy)) {
-				continue;
-			}
-
-			float distance = getDistanceSquared(unit, enemy);
-			if (distance < nearestDistance) {
-				nearestDistance = distance;
-				nearestEnemy = enemy;
-			}
+		if (nearestCell == null) {
+			return;
 		}
 
-		return nearestEnemy;
+		if (unit.setCurrentCell(nearestCell)) {
+			unit.setPosition(nearestCell.getX(), nearestCell.getY());
+		}
 	}
 	
 	/**
-	 * Finds the nearest enemy unit to the given unit, regardless of claimed targets.
-	 *
-	 * @param unit The unit for which to find the nearest enemy.
-	 * @param enemies The list of potential enemy units.
-	 * @return The nearest enemy unit, or null if none are available.
+	 * Updates the grid cell occupancy for a unit that is moving towards a destination cell.
 	 */
-	private EntityUnit findNearestEnemy(EntityUnit unit, Array<EntityUnit> enemies) {
-		EntityUnit nearestEnemy = null;
-		float nearestDistance = Float.MAX_VALUE;
+	private void updateGridMovement(EntityUnit unit) {
+		// No immediate destination means the unit may need to a new route towards its existing goal.
+		if (unit.getDestinationCell() == null) {
 
-		for (EntityUnit enemy : enemies) {
-			if (!enemy.isAlive()) {
-				continue;
+			if (unit.getGoalCell() == null) {
+				faceEnemy(unit);
+				return;
 			}
 
-			float distance = getDistanceSquared(unit, enemy);
-			if (distance < nearestDistance) {
-				nearestDistance = distance;
-				nearestEnemy = enemy;
+			if (!unit.hasMovementPath()) {
+				Array<BattlefieldCell> newPath = findPath(unit, unit.getCurrentCell(), unit.getGoalCell());
+
+				if (newPath == null || newPath.size == 0) {
+					return;
+				}
+
+				unit.setMovementPath(newPath);
 			}
+
+			moveUnitToNextCell(unit);
+			return;
 		}
 
-		return nearestEnemy;
-	}
-	
-	/**
-	 * Checks if the given unit is within attack range of the specified enemy unit.
-	 * @param unit The unit to check.
-	 * @param enemy The enemy unit to check against.
-	 * @return true if the unit is within attack range of the enemy; false otherwise.
-	 */
-	private boolean isWithinAttackRange(EntityUnit unit, EntityUnit enemy) {
-		float attackRange = unit.getAttackRange();
-		float tolerance = 5f;
+		if (!unit.hasReachedTarget()) {
+			return;
+		}
 
-		return getDistanceSquared(unit, enemy) <= (attackRange + tolerance) * (attackRange + tolerance);
-	}
-	
-	/**
-	 * Calculates the squared distance between two units.
-	 * @param unit1 The first unit.
-	 * @param unit2 The second unit.
-	 * @return The squared distance between the two units.
-	 */
-	private float getDistanceSquared(EntityUnit unit1, EntityUnit unit2) {
-		float dx = unit2.getCenterX() - unit1.getCenterX();
-		float dy = unit2.getCenterY() - unit1.getCenterY();
+		if (!unit.completeCellMovement()) {
+			unit.clearDestinationCell();
+			unit.clearMovementPath();
+			unit.cancelMovement();
+			return;
+		}
 
-		return dx * dx + dy * dy;
+		unit.advanceMovementPath();
+
+		if (unit.hasMovementPath()) {
+		    moveUnitToNextCell(unit);
+		}
+		else if (unit.getGoalCell() == null) {
+		    faceEnemy(unit);
+		}
 	}
 	
 	/**
@@ -687,7 +690,9 @@ public class GameScreen extends ScreenAdapter {
 
 				if (entity instanceof EntityUnit) {
 					EntityUnit unit = (EntityUnit) entity;
-
+					
+					unit.releaseGridCells();
+					
 					playerUnits.removeValue(unit, true);
 					opponentUnits.removeValue(unit, true);
 				}
@@ -721,8 +726,57 @@ public class GameScreen extends ScreenAdapter {
 		
 		batch.end();
 		
+		// Debug battlefield grid
+		renderBattlefieldGrid();
+		
 		// HUD
 		gameHUD.render(delta);
+	}
+	
+	/**
+	 * Renders the battlefield grid for debugging.
+	 */
+	private void renderBattlefieldGrid() {
+		if (!showGrid || battlefieldGrid == null) {
+			return;
+		}
+
+		shapeRenderer.setProjectionMatrix(gameViewport.getCamera().combined);
+		shapeRenderer.begin(ShapeType.Line);
+
+		for (BattlefieldCell cell : battlefieldGrid.getCells()) {
+			float x = cell.getX();
+			float y = cell.getY();
+
+			// Cell outline
+			if (cell.getOccupant() != null) {
+				shapeRenderer.setColor(Color.GREEN);
+			} else if (cell.getReservation() != null) {
+				shapeRenderer.setColor(Color.YELLOW);
+			} else {
+				shapeRenderer.setColor(Color.WHITE);
+			}
+
+			shapeRenderer.rect(x, y, 90f, 55f);
+		}
+
+		renderLocation(playerSpawnLocation, Color.CYAN);
+		renderLocation(playerRetreatLocation, Color.BLUE);
+		renderLocation(playerDefenceLocation, Color.GREEN);
+
+		renderLocation(opponentSpawnLocation, Color.CYAN);
+		renderLocation(opponentRetreatLocation, Color.BLUE);
+		renderLocation(opponentDefenceLocation, Color.GREEN);
+		
+		shapeRenderer.end();
+	}
+	
+	private void renderLocation(BattlefieldLocation location, Color color) {
+		shapeRenderer.setColor(color);
+
+		for (BattlefieldCell cell : location.getCells()) {
+			shapeRenderer.rect(cell.getX(), cell.getY(), 90f, 55f);
+		}
 	}
 	
 	@Override
@@ -738,6 +792,7 @@ public class GameScreen extends ScreenAdapter {
 	
 	@Override
 	public void dispose() {
+		shapeRenderer.dispose();
 	    gameHUD.dispose();
 	}
 	
