@@ -72,9 +72,11 @@ public class GameScreen extends ScreenAdapter {
 	private BattlefieldLocation playerSpawnLocation;
 	private BattlefieldLocation playerRetreatLocation;
 	private BattlefieldLocation playerDefenceLocation;
+	private BattlefieldLocation playerAttackLocation;
 	private BattlefieldLocation opponentSpawnLocation;
 	private BattlefieldLocation opponentRetreatLocation;
 	private BattlefieldLocation opponentDefenceLocation;
+	private BattlefieldLocation opponentAttackLocation;
 	
 	private static final int MAX_UNIT_COUNT = 25;
 	private int playerHealth = 1000;
@@ -287,11 +289,11 @@ public class GameScreen extends ScreenAdapter {
 	private void updateEntities(float delta) {
 		
 		for (EntityUnit unit : playerUnits) {
-			applyUnitCommand(unit, currentPlayerUnitCommand, playerRetreatLocation, playerDefenceLocation, opponentDefenceLocation);
+			applyUnitCommand(unit, currentPlayerUnitCommand, playerRetreatLocation, playerDefenceLocation, playerAttackLocation);
 		}
 
 		for (EntityUnit unit : opponentUnits) {
-			applyUnitCommand(unit, currentOpponentUnitCommand, opponentRetreatLocation, opponentDefenceLocation, playerDefenceLocation);
+			applyUnitCommand(unit, currentOpponentUnitCommand, opponentRetreatLocation, opponentDefenceLocation, opponentAttackLocation);
 		}
 		
 		for (Entity entity : entities) {
@@ -305,8 +307,11 @@ public class GameScreen extends ScreenAdapter {
 		removeExpiredEntities();
 	}
 	
+	/**
+	 * Applies the specified command to a unit, moving it to the appropriate battlefield location.
+	 */
 	private void applyUnitCommand(EntityUnit unit, UnitCommand command, BattlefieldLocation ownRetreat,
-			BattlefieldLocation ownDefence, BattlefieldLocation enemyDefence) {
+			BattlefieldLocation ownDefence, BattlefieldLocation ownAttack) {
 
 		if (unit == null || !unit.isAlive()) {
 			return;
@@ -319,9 +324,9 @@ public class GameScreen extends ScreenAdapter {
 		BattlefieldLocation destination;
 
 		switch (command) {
-			case RETREAT:	destination = ownRetreat; break;
+			case RETREAT: 	destination = ownRetreat; break;
 			case DEFEND: 	destination = ownDefence; break;
-			case ATTACK: 	destination = enemyDefence; break;
+			case ATTACK: 	destination = ownAttack; break;
 			default: 		return;
 		}
 
@@ -395,10 +400,12 @@ public class GameScreen extends ScreenAdapter {
 		playerSpawnLocation = createLocation("Player Spawn", BattlefieldLocationType.SPAWN, BattlefieldSide.PLAYER, 0, 1);
 		playerRetreatLocation = createLocation("Player Retreat", BattlefieldLocationType.RETREAT, BattlefieldSide.PLAYER, 2, 6);
 		playerDefenceLocation = createLocation("Player Defence", BattlefieldLocationType.DEFENCE, BattlefieldSide.PLAYER, 7, 11);
-
+		playerAttackLocation = createLocation("Player Attack", BattlefieldLocationType.ATTACK, BattlefieldSide.PLAYER, 51, 55);
+		   
 		opponentSpawnLocation = createLocation("Opponent Spawn", BattlefieldLocationType.SPAWN, BattlefieldSide.OPPONENT, 66, 67);
 		opponentRetreatLocation = createLocation("Opponent Retreat", BattlefieldLocationType.RETREAT, BattlefieldSide.OPPONENT, 61, 65);
 		opponentDefenceLocation = createLocation("Opponent Defence", BattlefieldLocationType.DEFENCE, BattlefieldSide.OPPONENT, 56, 60);
+	    opponentAttackLocation = createLocation("Opponent Attack", BattlefieldLocationType.ATTACK, BattlefieldSide.OPPONENT, 12, 16);
 	}
 	
 	/**
@@ -513,7 +520,6 @@ public class GameScreen extends ScreenAdapter {
 			unit.clearMovementPath();
 			unit.clearGoalCell();
 			unit.cancelMovement();
-			unit.setPosition(currentCell.getX(), currentCell.getY());
 			faceEnemy(unit);
 			return true;
 		}
@@ -533,9 +539,6 @@ public class GameScreen extends ScreenAdapter {
 		unit.clearDestinationCell();
 		unit.clearMovementPath();
 		unit.cancelMovement();
-
-		// Start from the last completed grid waypoint.
-		unit.setPosition(currentCell.getX(), currentCell.getY());
 
 		unit.setMovementPath(path);
 
